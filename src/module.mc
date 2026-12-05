@@ -64,18 +64,12 @@ when os(windows) {
 }
 else when os(macos) || os(ios) {
     extern "libSystem.B.dylib" u8* sys_realpath(u8* path, u8* resolved) from "realpath";
-    extern "libSystem.B.dylib" void* opendir(u8* path);
-    extern "libSystem.B.dylib" i32 closedir(void* dp);
 }
 else when os(linux) {
     extern "libc.so.6" u8* sys_realpath(u8* path, u8* resolved) from "realpath";
-    extern "libc.so.6" void* opendir(u8* path);
-    extern "libc.so.6" i32 closedir(void* dp);
 }
 else when os(android) {
     extern "libc.so" u8* sys_realpath(u8* path, u8* resolved) from "realpath";
-    extern "libc.so" void* opendir(u8* path);
-    extern "libc.so" i32 closedir(void* dp);
 }
 else when os(wasm) {
     // Sandbox: canon_into is defined below path_norm_join, which it

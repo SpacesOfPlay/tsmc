@@ -38,18 +38,95 @@ when os(linux) || os(macos) || os(ios) {
 }
 // timespec/dirent/DIR passed as void* so import order does not matter.
 when os(linux) {
-    extern "libc.so.6" {
-        i32 access(u8* path, i32 mode);
-        i32 chdir(u8* path);
-        i32 mkdir(u8* path, u32 mode);
-        u8* getcwd(u8* buf, u64 size);
-        i32 system(u8* cmd);
-        i32 nanosleep(void* req, void* rem);
-        i32 clock_gettime(i32 clk_id, void* tp);
-        i64 readlink(u8* path, u8* buf, u64 bufsiz);
-        void* opendir(u8* name);
-        void* readdir(void* dir);
-        i32 closedir(void* dir);
+    // Existence only: every mode passes for a name that exists.
+    i32 access(u8* path, i32 mode) {
+        ignore mode;
+        return file_exists(path) ? 0 : -1;
+    }
+    i32 chdir(u8* path) { return sys_chdir(path) < 0 ? -1 : 0; }
+    i32 mkdir(u8* path, u32 mode) {
+        return sys_mkdirat(-100, path, cast(i32, mode)) < 0 ? -1 : 0;
+    }
+    u8* getcwd(u8* buf, u64 size) {
+        return sys_getcwd(buf, cast(i64, size)) < 0 ? null : buf;
+    }
+    i64 readlink(u8* path, u8* buf, u64 bufsiz) {
+        i64 n = sys_readlinkat(-100, path, buf, cast(i64, bufsiz));
+        return n < 0 ? -1 : n;
+    }
+    // Whole milliseconds, as Sleep on Windows.
+    i32 nanosleep(void* req, void* rem) {
+        i64* ts = cast(i64*, req);
+        thread_sleep(cast(i32, ts[0] * 1000 + ts[1] / 1000000));
+        if rem != null {
+            i64* r = cast(i64*, rem);
+            r[0] = 0;
+            r[1] = 0;
+        }
+        return 0;
+    }
+
+    private {
+        // The environment the program started with, unless one was set.
+        u8** __cf_envp() {
+            u8** e = sys_envp();
+            if e == null && sys_argv() != null { e = sys_argv() + get_argc() + 1; }
+            return e;
+        }
+    }
+    // /bin/sh -c cmd; returns the wait status.
+    i32 system(u8* cmd) {
+        if cmd == null { return 1; }
+        u8*[4] argv;
+        argv[0] = "sh";
+        argv[1] = "-c";
+        argv[2] = cmd;
+        argv[3] = null;
+        i32 pid = sys_fork();
+        if pid < 0 { return -1; }
+        if pid == 0 {
+            ignore sys_execve("/bin/sh", &argv[0], __cf_envp());
+            sys_exit_group(127);
+        }
+        i32 status = 0;
+        while true {
+            i32 r = sys_wait4(pid, &status, 0, null);
+            if r == pid { return status; }
+            if r != -4 { return -1; }
+        }
+    }
+
+    // DIR over getdents64. Records are linux_dirent64: d_reclen at 16,
+    // d_name at 19.
+    private {
+        const i32 __CF_DIR_BUF = 4096;
+        struct __cf_dir {
+            i32 fd;
+            i32 pos;
+            i32 len;
+            u8* buf;
+        }
+    }
+    void* opendir(u8* name) {
+        i64 fd = open(name, 0);
+        if fd < 0 { return null; }
+        u8* buf = alloc<u8>(__CF_DIR_BUF);
+        i32 n = sys_getdents64(cast(i32, fd), cast(void*, buf), __CF_DIR_BUF);
+        if n < 0 {
+            close(fd);
+            free(buf);
+            return null;
+        }
+        __cf_dir* d = new(__cf_dir);
+        *d = __cf_dir{ .fd = cast(i32, fd), .pos = 0, .len = n, .buf = buf };
+        return cast(void*, d);
+    }
+    i32 closedir(void* dir) {
+        __cf_dir* d = cast(__cf_dir*, dir);
+        close(cast(i64, d.fd));
+        free(d.buf);
+        free(dir);
+        return 0;
     }
 }
 when os(macos) || os(ios) {
@@ -60,7 +137,6 @@ when os(macos) || os(ios) {
         u8* getcwd(u8* buf, u64 size);
         i32 system(u8* cmd);
         i32 nanosleep(void* req, void* rem);
-        i32 clock_gettime(i32 clk_id, void* tp);
         i32 usleep(u32 usec);
         i64 readlink(u8* path, u8* buf, u64 bufsiz);
         i32 _NSGetExecutablePath(u8* buf, u32* bufsize);
@@ -80,11 +156,18 @@ when os(linux) || os(macos) || os(ios) {
     private { dirent rl_readdir_slot; }
 }
 when os(linux) {
-    // glibc: d_name at offset 19.
-    dirent* rl_readdir(void* dir) {
-        void* p = readdir(dir);
-        if p == null { return null; }
-        rl_readdir_slot.d_name = cast(u8*, p) + cast(u64, 19);
+    dirent* rl_readdir(void* dir) { return readdir(dir); }
+    dirent* readdir(void* dir) {
+        __cf_dir* d = cast(__cf_dir*, dir);
+        if d.pos >= d.len {
+            i32 n = sys_getdents64(d.fd, cast(void*, d.buf), __CF_DIR_BUF);
+            if n <= 0 { return null; }
+            d.len = n;
+            d.pos = 0;
+        }
+        u8* rec = d.buf + d.pos;
+        d.pos = d.pos + cast(i32, *cast(u16*, rec + 16));
+        rl_readdir_slot.d_name = rec + 19;
         return &rl_readdir_slot;
     }
 }

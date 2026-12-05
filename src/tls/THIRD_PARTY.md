@@ -5,9 +5,12 @@ minc-language port of [picotls](https://github.com/h2o/picotls) (TLS 1.3)
 with [cifra](https://github.com/ctz/cifra) (AEAD + hash) and
 [monocypher](https://monocypher.org/) (X25519 + Ed25519).
 
-- Snapshot: `transminc @ 063966ab`, upstream picotls `3598470df012`,
-  built 2026-10-23 (see the upstream `VERSION`). Merged against the
-  2026-10-02 snapshot (picotls-minc `9df23ee`, minc 0.9.16) as base.
+- Snapshot: `transminc @ 8f9335f1`, upstream picotls `3598470df012`,
+  built 2026-12-03 (the upstream `VERSION` names its parent,
+  `ed839bf1-dirty`). Merged against the 2026-10-19 snapshot
+  (picotls-minc `de02c7a`, minc 0.9.18) as base. On Linux the shims
+  reach the kernel through minc's `sys_*` builtins, so this snapshot
+  needs minc 0.10.1.
 - Upstream: the `picotls-minc` project by Mattias Ljungström / Spaces Of
   Play. Regenerated from C via transminc.
 

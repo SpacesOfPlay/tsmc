@@ -5647,7 +5647,7 @@ i32 encode_client_hello(ptls_context_t* ctx, ptls_buffer_t* sendbuf, encode_ch_m
                                                         u64 body_start = sendbuf.off;
                                                         while true {
                                                             {
-                                                                assert(sendbuf.off - ext_payload_from == outer_ech_header_size(cast(u64, is_second_flight != 0 ? 0 : ech.client.enc.len)));
+                                                                assert(sendbuf.off - ext_payload_from == outer_ech_header_size(is_second_flight != 0 ? 0 : ech.client.enc.len));
                                                                 ret = ptls_buffer_reserve(sendbuf, *ech_size_offset);
                                                                 if ret != 0 {
                                                                     return ret;
@@ -7326,7 +7326,7 @@ i32 send_client_hello(ptls_t* tls, ptls_message_emitter_t* emitter, ptls_handsha
         return ret;
     }
     mess_start = emitter.buf.off;
-    ret = encode_client_hello(tls.ctx, emitter.buf, ENCODE_CH_MODE_INNER, is_second_flight, properties, tls.ech.aead != null ? tls.ech.inner_client_random : tls.client_random, tls.client.key_share_ctx, sni_name, tls.client.legacy_session_id, &tls.ech, null, tls.ech.client.first_ech, psk.secret, psk.identity, obfuscated_ticket_age, (*(&tls.key_schedule.hashes[0] + 0)).algo.digest_size, cookie, cast(i32, tls.client.using_early_data));
+    ret = encode_client_hello(tls.ctx, emitter.buf, ENCODE_CH_MODE_INNER, is_second_flight, properties, tls.ech.aead != null ? &tls.ech.inner_client_random[0] : &tls.client_random[0], tls.client.key_share_ctx, sni_name, tls.client.legacy_session_id, &tls.ech, null, tls.ech.client.first_ech, psk.secret, psk.identity, obfuscated_ticket_age, (*(&tls.key_schedule.hashes[0] + 0)).algo.digest_size, cookie, cast(i32, tls.client.using_early_data));
     if ret != 0 {
         return ret;
     }
@@ -16745,80 +16745,77 @@ i32 handle_input(ptls_t* tls, ptls_message_emitter_t* emitter, ptls_buffer_t* de
             return ret;
         }
     }
-    if tls.traffic_protection.dec.aead != null && rec.type != 21 {
-        u64 decrypted_length;
-        if rec.type != 23 {
-            return 40;
-        }
-        ret = ptls_buffer_reserve(decryptbuf, 5 + rec.length);
-        if ret != 0 {
-            return ret;
-        }
-        ret = aead_decrypt(&tls.traffic_protection.dec, decryptbuf.base + decryptbuf.off, &decrypted_length, rec.fragment, rec.length);
-        if ret != 0 {
-            if tls.is_server && tls.server.early_data_skipped_bytes != UINT32_MAX {
-                tls.server.early_data_skipped_bytes += cast(u32, rec.length);
-                if tls.server.early_data_skipped_bytes > 65536 {
-                    return 40;
-                }
-                ret = 0x200 + 2;
-                ptls_buffer_dispose(&tls.recvbuf.rec);
-                return ret;
-            }
-            return ret;
-        }
-        rec.length = decrypted_length;
-        rec.fragment = decryptbuf.base + decryptbuf.off;
-        for ; rec.length != 0; --rec.length {
-            if rec.fragment[rec.length - 1] != 0 {
-                break;
-            }
-        }
-        if rec.length == 0 {
-            return 10;
-        }
-        rec.type = rec.fragment[--rec.length];
-        if rec.length == 0 && (rec.type == 21 || rec.type == 22) {
-            return 10;
-        }
-    } else if rec.type == 23 && tls.is_server && tls.server.early_data_skipped_bytes != UINT32_MAX {
-        {
-            tls.server.early_data_skipped_bytes += cast(u32, rec.length);
-            if tls.server.early_data_skipped_bytes > 65536 {
+    while true {
+        if tls.traffic_protection.dec.aead != null && rec.type != 21 {
+            u64 decrypted_length;
+            if rec.type != 23 {
                 return 40;
             }
-            ret = 0x200 + 2;
-            ptls_buffer_dispose(&tls.recvbuf.rec);
-            return ret;
+            ret = ptls_buffer_reserve(decryptbuf, 5 + rec.length);
+            if ret != 0 {
+                return ret;
+            }
+            ret = aead_decrypt(&tls.traffic_protection.dec, decryptbuf.base + decryptbuf.off, &decrypted_length, rec.fragment, rec.length);
+            if ret != 0 {
+                if tls.is_server && tls.server.early_data_skipped_bytes != UINT32_MAX {
+                    break;
+                }
+                return ret;
+            }
+            rec.length = decrypted_length;
+            rec.fragment = decryptbuf.base + decryptbuf.off;
+            for ; rec.length != 0; --rec.length {
+                if rec.fragment[rec.length - 1] != 0 {
+                    break;
+                }
+            }
+            if rec.length == 0 {
+                return 10;
+            }
+            rec.type = rec.fragment[--rec.length];
+            if rec.length == 0 && (rec.type == 21 || rec.type == 22) {
+                return 10;
+            }
+        } else if rec.type == 23 && tls.is_server && tls.server.early_data_skipped_bytes != UINT32_MAX {
+            break;
         }
-    }
-    if tls.recvbuf.mess.base != null || rec.type == 22 {
-        ret = handle_handshake_record(tls, tls.is_server != 0 ? handle_server_handshake_message : handle_client_handshake_message, emitter, &rec, properties);
-    } else {
-        switch rec.type {
-            case 23: {
-                if tls.state >= PTLS_STATE_POST_HANDSHAKE_MIN {
-                    decryptbuf.off += rec.length;
-                    ret = 0;
-                } else if tls.state == PTLS_STATE_SERVER_EXPECT_END_OF_EARLY_DATA {
-                    if tls.traffic_protection.dec.aead != null {
+        if tls.recvbuf.mess.base != null || rec.type == 22 {
+            ret = handle_handshake_record(tls, tls.is_server != 0 ? handle_server_handshake_message : handle_client_handshake_message, emitter, &rec, properties);
+        } else {
+            switch rec.type {
+                case 23: {
+                    if tls.state >= PTLS_STATE_POST_HANDSHAKE_MIN {
                         decryptbuf.off += rec.length;
+                        ret = 0;
+                    } else if tls.state == PTLS_STATE_SERVER_EXPECT_END_OF_EARLY_DATA {
+                        if tls.traffic_protection.dec.aead != null {
+                            decryptbuf.off += rec.length;
+                        }
+                        ret = 0;
+                    } else {
+                        ret = 10;
                     }
-                    ret = 0;
-                } else {
+                }
+                case 21: {
+                    ret = handle_alert(tls, rec.fragment, rec.length);
+                }
+                default: {
                     ret = 10;
                 }
             }
-            case 21: {
-                ret = handle_alert(tls, rec.fragment, rec.length);
-            }
-            default: {
-                ret = 10;
-            }
         }
+        ptls_buffer_dispose(&tls.recvbuf.rec);
+        return ret;
     }
-    ptls_buffer_dispose(&tls.recvbuf.rec);
-    return ret;
+    tls.server.early_data_skipped_bytes += cast(u32, rec.length);
+    if tls.server.early_data_skipped_bytes > 65536 {
+        return 40;
+    }
+    ret = 0x200 + 2;
+    {
+        ptls_buffer_dispose(&tls.recvbuf.rec);
+        return ret;
+    }
 }
 
 i32 handle_input_tls12(ptls_t* tls, ptls_buffer_t* decryptbuf, void* input, u64* inlen) {
@@ -18298,7 +18295,7 @@ void copy_bytes_unaligned(u8* out, u8* in, u64 len, u8 offset) {
     u64 i;
     for i = 0; i < len; i++ {
         out[i] = cast(u8, cast(i32, in[i + byte_off]) << cast(i32, bit_off) & lmask);
-        out[i] |= cast(u8, cast(u32, cast(i32, in[i + byte_off + 1])) >> 8 - bit_off & rmask);
+        out[i] |= cast(u8, cast(i32, in[i + byte_off + 1]) >> 8 - cast(i32, bit_off) & rmask);
     }
 }
 
@@ -18962,7 +18959,7 @@ void aes_schedule(cf_aes_context* ctx, u8* key, u64 nkey) {
     }
     u32 i_div_nk = 1;
     u32 i_mod_nk = 0;
-    for ; i < n; i++ {
+    for ; i < n; i_mod_nk++ {
         u32 temp = w[i - 1];
         if i_mod_nk == nk {
             i_div_nk++;
@@ -18974,7 +18971,7 @@ void aes_schedule(cf_aes_context* ctx, u8* key, u64 nkey) {
             temp = sub_word_ct(temp);
         }
         w[i] = w[i - nk] ^ temp;
-        i_mod_nk++;
+        i++;
     }
 }
 }
@@ -21955,7 +21952,7 @@ void crypto_argon2(u8* hash, u32 hash_size, void* work_area, crypto_argon2_confi
                         index_seed = previous.a[0];
                     }
                     u32 next_slice = (slice + 1) % 4 * segment_size;
-                    var window_start = cast(u32, pass == 0 ? 0 : next_slice);
+                    u32 window_start = pass == 0 ? 0 : next_slice;
                     u32 nb_segments = pass == 0 ? slice : 3;
                     u64 lane = pass == 0 && slice == 0 ? segment : (index_seed >> 32) % config.nb_lanes;
                     u32 window_size = nb_segments * segment_size + (lane == segment ? block - 1 : block == 0 ? cast(u32, -1) : 0);
@@ -24937,7 +24934,7 @@ uECC_word_t regularize_k(uECC_word_t* k, uECC_word_t* k0, uECC_word_t* k1, uECC_
 /* Generates a random integer in the range 0 < random < top.
    Both random and top have num_words words. */
 i32 uECC_generate_random_int(uECC_word_t* random, uECC_word_t* top, wordcount_t num_words) {
-    var mask = cast(uECC_word_t, -1);
+    uECC_word_t mask = cast(uECC_word_t, -1);
     uECC_word_t tries;
     bitcount_t num_bits = uECC_vli_numBits(top, num_words);
     if g_rng_function == null {
@@ -25276,14 +25273,8 @@ i32 uECC_sign_deterministic(u8* private_key, u8* message_hash, u32 hash_size, uE
             }
             break;
         }
-        if __jump_filled == 2 {
-            break;
-        }
-        if __jump_filled == 3 {
-            continue;
-        }
         if cast(bitcount_t, num_n_words) * 8 * 8 > num_n_bits {
-            var mask = cast(uECC_word_t, -1);
+            uECC_word_t mask = cast(uECC_word_t, -1);
             T[num_n_words - 1] &= mask >> cast(u64, cast(bitcount_t, num_n_words * 8 * 8 - num_n_bits));
         }
         if uECC_sign_with_k_internal(private_key, message_hash, hash_size, T, signature, curve) != 0 {
