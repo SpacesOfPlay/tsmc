@@ -7,7 +7,6 @@
 // ptls_receive / ptls_send over in-memory buffers.
 
 import ext_libc;
-import uefi_libc;
 import cfile_shim;
 import picotls_shim;
 import picotls_lib;
