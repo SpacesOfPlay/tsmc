@@ -1293,13 +1293,16 @@ string find_bash() {
         if git.len > 0 {
             str gitdir = path_dirname(str_from(git.data, git.len));
             str root = path_dirname(gitdir);
-            free(git);
             str[2] cand = { "bin/bash.exe", "usr/bin/bash.exe" };
             for i32 i = 0; i < 2; i++ {
                 string p = path_join(root, cand[i]);
-                if path_exists(str_from(p.data, p.len)) { return p; }
+                if path_exists(str_from(p.data, p.len)) {
+                    free(git);
+                    return p;
+                }
                 free(p);
             }
+            free(git);
         } else {
             free(git);
         }
