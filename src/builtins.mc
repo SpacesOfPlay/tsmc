@@ -13585,10 +13585,14 @@ private Value nat_tls_error_text(void* vmp, Value callee, Value thisv, Value* ar
         return new_str(vm, "peer is not speaking TLS (a plain HTTP request on an HTTPS port?)");
     }
     if code == TLS_ERR_READ { return new_str(vm, "read EIO"); }
-    if code >= 512 { return new_str(vm, format("internal error {}", code)); }
+    if code >= 512 {
+        using string internal = format("internal error {}", code);
+        return new_str(vm, internal);
+    }
     str who = "alert sent: ";
     if code >= 256 { who = "peer alert: "; }
-    return new_str(vm, str_concat(who, tls_alert_str(code % 256)));
+    using string alert = str_concat(who, tls_alert_str(code % 256));
+    return new_str(vm, alert);
 }
 
 // The node-style error code for a failed handshake, or null. Only the cases an
